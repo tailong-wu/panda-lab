@@ -1,20 +1,29 @@
+import {tossUI} from './toss.js'
 import {bindTools,boardUI,receiveInk} from './ink.js'
 import {load,render,changeView} from './view.js'
 import icons from './icons.json'
 const $=id=>document.getElementById(id)
 document.querySelectorAll('[data-i]').forEach(i=>i.outerHTML=icons[i.dataset.i])
-let ws,state,ready=false,manual=false,previous='',pressed={},game=null,axes=[0,0,0,0,0],last=0,sticks=[[0,0],[0,0]],keys=new Set(),holds=new Set(),local=false,lastUI=""
+let fine=false,ws,state,ready=false,manual=false,previous='',pressed={},game=null,axes=[0,0,0,0,0],last=0,sticks=[[0,0],[0,0]],keys=new Set(),holds=new Set(),local=false,lastUI=""
 function send(cmd){if(ws?.readyState===1)ws.send(JSON.stringify(cmd))}
 function connect(){
  ws=new WebSocket('ws://'+location.host+'/ws')
  ws.onmessage=e=>{
   const s=JSON.parse(e.data);if(s.error)return
   receiveInk(s)
+  for(const [i,id] of ['left','right'].entries()){
+   const level=s.drive?.[i]||0
+   if(level!==state?.drive?.[i]){
+    $(id+'Speed').textContent=Math.round(level)+'%'
+    $(id+'Bar').style.transform='scaleX('+level/100+')'
+   }
+  }
   if(s.demo!==state?.demo||s.assisting!==state?.assisting||s.board?.plotting!==state?.board?.plotting){
    $('demo').innerHTML=icons[s.demo||s.board?.plotting?'square':'play']+'<span>'+(s.assisting?'停止辅助':s.demo?'停止演示':s.board?.plotting?'停止走笔':'自动演示')+'</span>'
   }
+  if(state?.toss?.clock!==s.toss?.clock||s.toss&&s.time<state?.time)clearInputs()
   state=s
-  const stamp=JSON.stringify([s.scene,s.tcp,s.width,s.target,s.closed,s.held,s.demo,s.limit,s.door,s.done,s.can,s.assist,s.assisting,s.extracted,s.board,ready])
+  const stamp=JSON.stringify([s.scene,s.tcp,s.width,s.target,s.closed,s.held,s.demo,s.limit,s.door,s.done,s.can,s.assist,s.assisting,s.extracted,s.board,s.toss,s.blind,s.toss?.clock==='step'?s.time:0,ready])
   if(lastUI!==stamp){lastUI=stamp;update()}
  }
  ws.onclose=()=>{lastUI='';state=null;$('live').textContent='离线';$('notice').hidden=false;$('notice').textContent='仿真断开，正在重连…';setTimeout(connect,1200)}
@@ -25,13 +34,21 @@ function update(){
  $('notice').hidden=ready&&!s.demo&&!s.limit&&!all
  $('notice').textContent=!ready?'正在载入仿真…':all?'任务完成':s.limit?'已到运动边界':s.assisting?'辅助中 · 操作即可接管':'演示中 · 操作即可接管'
  document.querySelectorAll('[data-scene]').forEach(b=>b.classList.toggle('on',b.dataset.scene===s.scene))
- const drawing=!!s.board
+ const drawing=!!s.board,toss=!!s.toss
+ document.body.classList.toggle('throwing',toss)
+ for(const b of document.querySelectorAll('[data-scene]'))b.hidden=s.blind&&b.dataset.scene!=='toss'
+ $('demo').hidden=toss
+ $('tossTools').hidden=!toss
+ if(!toss){$('cameraTitle').textContent='腕部相机';document.querySelector('.wrist').classList.remove('goalCam')}
+ $('grip').disabled=false
+ document.querySelector('#left + div h3').textContent='平面移动'
  document.body.classList.toggle('drawing',drawing)
  $('drawingTools').hidden=!drawing;$('mission').hidden=drawing
- document.querySelector('.metrics').hidden=drawing
- $('infoTitle').textContent=drawing?'白板工具':'机械臂状态'
+ document.querySelector('.metrics').hidden=drawing||toss
+ $('infoTitle').textContent=toss?'手动控制':drawing?'白板工具':'机械臂状态'
  document.querySelector('[data-view="top"]').textContent=drawing?'画板':'俯视'
- document.querySelector('#right + div h3').textContent=drawing?'精细移动':'俯仰 / 偏航'
+ document.querySelector('#right + div h3').textContent=toss?'快速 X / Z':drawing?'精细移动':'俯仰 / 偏航'
+ if(toss){tossUI(s);return}
  if(drawing){boardUI(s);return}
  $('task').textContent=oven?(all?'橙罐已放稳':s.done[0]?'取出橙罐':'拉开炉门'):'搬运方块'
  $('progress').textContent=s.done.filter(Boolean).length+' / 2'
@@ -72,11 +89,29 @@ function update(){
  }
  $('guide').textContent=hint
 }
+const stepped=()=>state?.toss?.clock==='step'
+const clocks=['live','slow','step']
+function clearInputs(){
+ fine=false;keys.clear();holds.clear();sticks=[[0,0],[0,0]];axes=[0,0,0,0,0];local=false;previous=''
+}
+function clockMode(mode){clearInputs();send({op:'clock',mode})}
+function advance(ms){
+ if(stepped())send({op:'stick',axes,fine,ms})
+}
+for(const b of document.querySelectorAll('[data-clock]'))b.onclick=()=>clockMode(b.dataset.clock)
+for(const b of document.querySelectorAll('[data-ms]'))b.onclick=()=>advance(+b.dataset.ms)
+$('centerPad').onclick=()=>{clearInputs();send({op:'stop'})}
 function act(action){
+ if(state?.toss){
+  if(action==='assist'){clockMode(clocks[(clocks.indexOf(state.toss.clock)+1)%3]);return}
+  if(action==='undo'){advance(10);return}
+  if(action==='grip'&&stepped()){send({grip:'toggle'});return}
+  if(action==='reset')clearInputs()
+ }
  if(action==='assist'&&state?.board)send({op:'ink',color:(state.board.color+1)%5})
  if(action==='undo'&&state?.board)send({op:'undo'})
  if(action==='assist'&&state?.assist)send({op:'assist'})
- if(action==='grip')send({axes,grip:'toggle'})
+ if(action==='grip')send({op:'stick',axes,fine,grip:'toggle',ms:state?.toss?.clock==='slow'?30:160})
  if(action==='reset')send({op:'reset'})
  if(action==='view')changeView(['orbit','top','side'][([...document.querySelectorAll('[data-view]')].findIndex(b=>b.classList.contains('on'))+1)%3])
 }
@@ -93,11 +128,22 @@ function pointer(el,move,end){
  el.onpointermove=e=>{if(el.hasPointerCapture(e.pointerId))move(e)}
  el.onlostpointercapture=end
 }
-;['up','down','slow'].forEach(id=>pointer($(id),()=>holds.add(id),()=>holds.delete(id)))
+;['up','down','slow'].forEach(id=>{
+ const el=$(id)
+ el.onpointerdown=e=>{
+  el.setPointerCapture(e.pointerId)
+  if(stepped()&&holds.has(id))holds.delete(id)
+  else{
+   if(id!=='slow')holds.delete(id==='up'?'down':'up')
+   holds.add(id)
+  }
+ }
+ el.onlostpointercapture=()=>{if(!stepped())holds.delete(id)}
+})
 ;['left','right'].forEach((id,i)=>pointer($(id),e=>{
  const r=$(id).getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=r.top+r.height/2-e.clientY,n=Math.max(Math.hypot(x,y),r.width*.38)
  sticks[i]=[x/n,y/n]
-},()=>sticks[i]=[0,0]))
+},()=>{if(!stepped())sticks[i]=[0,0]}))
 const mapping={Space:'grip',KeyZ:'undo',KeyF:'assist',KeyR:'reset',KeyV:'view'}
 window.onkeydown=e=>{
  if(manual||e.metaKey||e.ctrlKey||e.altKey)return
@@ -106,8 +152,8 @@ window.onkeydown=e=>{
 }
 window.onkeyup=e=>keys.delete(e.code)
 function clear(){
- keys.clear();holds.clear();sticks=[[0,0],[0,0]]
- if(local)send({op:'stop'});local=false
+ if(local)send({op:'stop'})
+ clearInputs()
 }
 window.onblur=clear
 document.addEventListener('visibilitychange',clear)
@@ -120,16 +166,26 @@ function input(time){
  }
  if(manual||document.hidden||!document.hasFocus())return
  const btn=i=>pad?.buttons[i]?.value||0
- function axis(i){const n=pad?.axes[i]||0;return Math.sign(n)*Math.max(0,(Math.abs(n)-.14)/.86)**1.45}
+ // Suppress idle drift before merging inputs. The simulator shapes the radius once.
+ function pair(i){
+  const x=pad?.axes[i]||0,y=-(pad?.axes[i+1]||0)
+  return Math.hypot(x,y)<=.08?[0,0]:[x,y]
+ }
+ const [lx,ly]=pair(0),[rx,ry]=pair(2)
  const slow=holds.has('slow')||k('ShiftLeft')||k('ShiftRight')||btn(4)>.5
- const raw=[sticks[0][0]+axis(0)+k('KeyD')-k('KeyA'),sticks[0][1]-axis(1)+k('KeyW')-k('KeyS'),btn(7)-btn(6)+k('KeyE')-k('KeyQ')+Number(holds.has('up'))-Number(holds.has('down')),sticks[1][1]-axis(3)+k('ArrowUp')-k('ArrowDown'),sticks[1][0]+axis(2)+k('ArrowRight')-k('ArrowLeft')].map(clamp)
- axes=raw.map(v=>v*(slow?.22:1))
+ const raw=[sticks[0][0]+lx+k('KeyD')-k('KeyA'),sticks[0][1]+ly+k('KeyW')-k('KeyS'),btn(7)-btn(6)+k('KeyE')-k('KeyQ')+Number(holds.has('up'))-Number(holds.has('down')),sticks[1][1]+ry+k('ArrowUp')-k('ArrowDown'),sticks[1][0]+rx+k('ArrowRight')-k('ArrowLeft')].map(clamp)
+ for(const i of [0,3]){
+  const r=Math.hypot(raw[i],raw[i+1])
+  if(r<=.08)raw[i]=raw[i+1]=0
+  else if(r>1){raw[i]/=r;raw[i+1]/=r}
+ }
+ axes=raw;fine=slow
  for(let [i,what] of [[0,'grip'],[1,'undo'],[2,'view'],[5,'assist'],[9,'reset']]){
   const on=btn(i)>.55;if(on&&!pressed[i])act(what);pressed[i]=on
  }
  const moving=raw.some(v=>v!==0),id=raw.toString()+slow
- if((moving&&(time-last>48||id!==previous&&time-last>15))||!moving&&local){
-  send({axes,ms:160});local=moving;last=time
+ if(!stepped()&&((moving&&(time-last>48||id!==previous&&time-last>15))||!moving&&local)){
+  send({op:'stick',axes,fine,ms:state?.toss?.clock==='slow'?30:160});local=moving;last=time
  }
  if(previous!==id){
   previous=id

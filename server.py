@@ -7,7 +7,16 @@ from drawing import COLORS, MODES
 def command(lab,msg):
     if not isinstance(msg,dict):raise ValueError('JSON object required')
     op=msg.get('op','pad')
-    if op=='pad':
+    if lab.toss or msg.get('scene')=='toss':
+        allowed={'pad':{'axes','ms','grip'}, 'stick':{'axes','ms','grip','fine'}, 'reset':{'scene'}, 'clock':{'mode'},
+                 'stop':set()}
+        if not isinstance(op,str) or op not in allowed or set(msg)-{'op'}-allowed[op]:
+            raise ValueError('invalid toss command')
+        if lab.blind and msg.get('scene','toss')!='toss':
+            raise ValueError('scene locked')
+    if op in ('pad','stick'):
+        fine=msg.get('fine',False) if op=='stick' else False
+        if type(fine)!=bool:raise ValueError('fine must be boolean')
         a=msg.get('axes',[0]*5)
         ms=msg.get('ms',160)
         grip=msg.get('grip')
@@ -15,11 +24,22 @@ def command(lab,msg):
             raise ValueError('axes: [right, forward, up, pitch, yaw] in [-1, 1]')
         if type(ms)!=int or not 10<=ms<=2000:raise ValueError('ms: 10..2000')
         if grip not in (None,'toggle','close','open'):raise ValueError('invalid grip')
-        lab.control(a,grip,ms)
+        if lab.toss and lab.toss.phase in ('hit','miss'):return
+        lab.control(a,grip,ms,analog=op=='stick',fine=fine)
+        if lab.toss and lab.toss.clock=='step':
+            if 'axes' in msg or 'ms' in msg:
+                for _ in range(lab.input_left):lab.tick()
+            lab.input_left=0
+    elif op=='clock':
+        if not lab.toss or msg.get('mode') not in ('live','slow','step'):
+            raise ValueError('invalid clock')
+        lab.drive.clear()
+        lab.toss.clock=msg['mode']
+        lab.input_left=0
     elif op in ('demo','reset'):
         scene=msg.get('scene',lab.scene)
         mode=msg.get('mode')
-        if scene not in ('oven','blocks','board'):raise ValueError('unknown scene')
+        if scene not in ('oven','blocks','board','toss'):raise ValueError('unknown scene')
         if mode is not None and mode not in MODES:raise ValueError('unknown template')
         lab.reset(scene,op=='demo',mode)
     elif op in ('ink','undo','clear','trace','plot'):
@@ -47,6 +67,7 @@ def command(lab,msg):
             lab.input_left=0
             board.undo(op=='clear')
     elif op=='stop':
+        lab.drive.clear()
         lab.control([0]*5)
         if lab.board:lab.board.down=False
     elif op=='assist':lab.assist()
@@ -58,10 +79,13 @@ async def local(request,handler):
     if request.headers.get('Origin','http://'+request.host)!='http://'+request.host:raise web.HTTPForbidden()
     return await handler(request)
 
-def create():
+def create(grams=None,blind=False,console=False):
     app=web.Application(middlewares=[local],client_max_size=16384)
-    lab=Lab()
-    lab.reset(True)
+    lab=Lab(grams,blind)
+    if not blind:lab.reset(True)
+    def new_round(value):
+        nonlocal lab
+        lab=Lab(value,True)
     clients={}
     async def ws(req):
         sock=web.WebSocketResponse(max_msg_size=16384,heartbeat=15)
@@ -85,13 +109,22 @@ def create():
         due=now()
         frame=0
         while True:
-            if not clients and not lab.board and not lab.plan and not lab.input_left and max(abs(lab.d.qvel))<.0001 and frame>100 and not any(0<n<20 for n in lab.stable):
-                await asyncio.sleep(.035)
-                due=now()
-                continue
-            lab.tick()
+            if not clients:
+                if lab.toss:
+                    idle=lab.toss.phase in ('hit','miss') or (
+                        lab.toss.phase=='idle' and max(abs(lab.d.qvel))<.0001 and not lab.input_left and lab.d.time>1)
+                else:
+                    idle=(not lab.board and not lab.plan and not lab.input_left
+                          and max(abs(lab.d.qvel))<.0001 and frame>100
+                          and not any(0<n<20 for n in lab.stable))
+                if idle:
+                    await asyncio.sleep(.035)
+                    due=now()
+                    continue
+            if not lab.toss or lab.toss.clock!='step':
+                lab.tick()
             frame+=1
-            if clients and frame%2==0:
+            if clients and (frame%2==0 or (lab.toss and lab.toss.clock=='slow')):
                 state=lab.state()
                 board=lab.board
                 cursor=(board,board.revision) if board else None
@@ -109,11 +142,17 @@ def create():
                         if sock in clients:clients[sock]=cursor
                     except ConnectionError:clients.pop(sock,None)
             elif not clients and lab.board:lab.board.delta.clear()
-            due=max(due+DT,now()-.04)
+            slow=lab.toss and lab.toss.clock=='slow'
+            due=max(due+(DT*10 if slow else DT),now()-.04)
             await asyncio.sleep(max(0,due-now()))
     async def context(app):
         task=asyncio.create_task(run())
-        yield
+        if blind and console:
+            from evaluator import live_settings
+            with live_settings(new_round):
+                yield
+        else:
+            yield
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):await task
     async def ink(req):
@@ -131,4 +170,17 @@ def create():
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('--port',type=int,default=8765)
-    web.run_app(create(),host='127.0.0.1',port=p.parse_args().port)
+    p.add_argument('--blind',action='store_true',help='start evaluator-controlled toss session')
+    p.add_argument('--open',action='store_true',help='open the browser on startup')
+    args=p.parse_args()
+    grams=None
+    if args.blind:
+        from evaluator import prompt
+        grams=prompt()
+    app=create(grams,args.blind,args.blind)
+    if args.open:
+        import webbrowser
+        async def launch(app):
+            asyncio.get_running_loop().call_later(.6,webbrowser.open,f'http://127.0.0.1:{args.port}/')
+        app.on_startup.append(launch)
+    web.run_app(app,host='127.0.0.1',port=args.port)

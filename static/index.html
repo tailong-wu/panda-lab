@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Panda Lab · 机械臂遥操作</title><link rel="stylesheet" href="/static/ui.css"></head>
 <body><header>
 <div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round"><path d="M4 31h14M8 30l-2-12 11-12a4 4 0 0 1 6 0l7 8-6 5-7-7-5 7 2 10"/><circle cx="9" cy="18" r="4" fill="#101316"/><path d="m26 19 1 5 4 2m-1-11 4 2v4"/></svg>Panda Lab</div>
-<nav><button data-scene="blocks" class="on"><i data-i="boxes"></i>方块搬运</button><button data-scene="oven"><i data-i="microwave"></i>微波炉取物</button><button data-scene="board"><i data-i="pen-line"></i>白板画画</button></nav>
+<nav><button data-scene="blocks" class="on"><i data-i="boxes"></i>方块搬运</button><button data-scene="oven"><i data-i="microwave"></i>微波炉取物</button><button data-scene="board"><i data-i="pen-line"></i>白板画画</button><button data-scene="toss"><i data-i="basketball"></i>隔空投篮</button></nav>
 <div class="topright"><span id="connection"><i data-i="gamepad-2"></i><span id="pad">手柄未连接</span></span><button id="help" title="操作指南" aria-label="操作指南"><i data-i="circle-help"></i></button></div>
 </header>
 <main>
@@ -13,7 +13,7 @@
 <div id="notice">正在载入仿真…</div>
 </div>
 <aside>
-<section class="card wrist"><div class="bar"><h2><i data-i="scan"></i>腕部相机</h2><small class="live" id="live">连接中</small></div><div id="wrist"><div class="brackets"></div><div class="cross"></div></div></section>
+<section class="card wrist"><div class="bar"><h2><i data-i="scan"></i><span id="cameraTitle">腕部相机</span></h2><small class="live" id="live">连接中</small></div><div id="wrist"><div class="brackets"></div><div class="cross"></div></div></section>
 <section class="card info"><div class="bar"><h2><i data-i="activity"></i><span id="infoTitle">机械臂状态</span></h2><small id="status">待机</small></div>
 <div id="drawingTools" hidden>
 <div class="modes"><button data-mode="free">自由画</button><button data-mode="cat">小猫</button><button data-mode="star">星星</button></div>
@@ -21,21 +21,29 @@
 <button data-color="0" title="藏青" aria-label="藏青"></button><button data-color="1" title="蓝色" aria-label="蓝色"></button><button data-color="2" title="绿色" aria-label="绿色"></button><button data-color="3" title="粉色" aria-label="粉色"></button><button data-color="4" title="橙色" aria-label="橙色"></button></div>
 <div class="edits"><button id="undo" title="撤销上一笔 (Z)" aria-label="撤销上一笔"><i data-i="undo-2"></i></button><button id="wipe" title="清空白板" aria-label="清空白板"><i data-i="trash-2"></i></button><button id="save" title="保存 PNG" aria-label="保存 PNG"><i data-i="download"></i></button></div></div>
 <div class="inkstats"><span id="scoreText"></span><span id="pos"></span></div>
-</div><div class="metrics">
+</div><div id="tossTools" hidden>
+<div class="modes" id="clocks"><button data-clock="live">实时</button><button data-clock="slow">慢放 ×0.1</button><button data-clock="step">单步</button></div>
+<div class="throwRead"><span>夹爪高度 <b id="tossZ"></b></span><span>球速 <b id="ballSpeed"></b></span></div>
+<div id="steps" hidden><button id="centerPad">回中</button><button data-ms="10">10 ms</button><button data-ms="50">50 ms</button><button data-ms="200">200 ms</button></div>
+<div id="tossPos"></div></div><div class="metrics">
 <div>末端高度<div><b id="height">–</b> mm</div></div><div>夹爪开度<div><b id="width">–</b> mm</div></div>
 <div>俯仰角<div><b id="pitch">–</b> °</div></div><div>偏航角<div><b id="yaw">–</b> °</div></div>
 </div><div id="guide"></div></section>
 </aside>
 <section class="deck card">
-<div class="stickBox"><div class="stick" id="left"><div class="knob">L</div></div><div><h3>平面移动</h3><small>W A S D</small></div></div>
-<div class="stickBox"><div class="stick" id="right"><div class="knob">R</div></div><div><h3>俯仰 / 偏航</h3><small>↑ ← ↓ →</small></div></div>
-<div class="triggers"><button id="up"><kbd>RT</kbd>上升 <small>E</small></button><button id="down"><kbd>LT</kbd>下降 <small>Q</small></button></div>
+<div class="stickBox"><div class="stick" id="left"><div class="knob">L</div></div><div><h3>平面移动</h3><small>W A S D</small><div class="driveMeter" title="摇杆指令速度占满速的比例"><span><i id="leftBar"></i></span><output id="leftSpeed" aria-label="左摇杆指令速度">0%</output></div></div></div>
+<div class="stickBox"><div class="stick" id="right"><div class="knob">R</div></div><div><h3>俯仰 / 偏航</h3><small>↑ ← ↓ →</small><div class="driveMeter" title="摇杆指令速度占满速的比例"><span><i id="rightBar"></i></span><output id="rightSpeed" aria-label="右摇杆指令速度">0%</output></div></div></div>
+<div class="triggers" id="lift"><button id="up"><kbd>RT</kbd>上升 <small>E</small></button><button id="down"><kbd>LT</kbd>下降 <small>Q</small></button></div>
 <div class="triggers"><button id="grip"><kbd>A</kbd><span>闭合夹爪</span><small>空格</small></button><button id="slow"><kbd>LB</kbd>精细控制<small>Shift</small></button></div>
 </section>
 </main>
 <dialog id="manual"><div class="bar"><h2>操作指南</h2><button id="close" aria-label="关闭"><i data-i="x"></i></button></div>
 <p>连接标准手柄后，点一下页面，再按任意手柄键。也可拖动屏幕上的双摇杆，或用键盘。手动输入会接管演示。</p>
 <table><tr><th>动作</th><th>手柄</th><th>键盘</th></tr><tr><td>平移</td><td>左摇杆</td><td>W A S D</td></tr><tr><td>抬腕 / 压腕，偏航</td><td>右摇杆</td><td>方向键</td></tr><tr><td>上升 / 下降</td><td>RT / LT</td><td>E / Q</td></tr><tr><td>夹紧或松开</td><td>A / ×</td><td>空格</td></tr><tr><td>按住减速</td><td>LB / L1</td><td>Shift</td></tr><tr><td>切换视角</td><td>X / □</td><td>V</td></tr><tr><td>重置任务</td><td>Start</td><td>R</td></tr></table>
+<p><b>摇杆加速</b>　中心 8% 为死区。轻推时起步慢、限速低，推得越远加速越快。满推 80 毫秒达到满速。进度条显示当前指令速度，回中立即停止移动目标，机械臂仍有惯性。按 LB / Shift 可精细控制。</p>
+<p><b>隔空投篮 · 全手动</b>　左摇杆 / WASD 在桌面平移，RT / E 升、LT / Q 降，A / 空格开合夹爪。右摇杆 / 方向键在侧视平面快速移动，左右沿桌面 X 轴，上下沿高度 Z 轴。可同时使用双摇杆。左摇杆向上是 +Y。LB / Shift 减速。</p>
+<p>用腕部画面对准球心，手动下降、夹紧、提球、挥臂，在球向前上方运动时自己张开夹爪。球须离手后上升，从上方落入篮筐并停稳。R 重试，球的质量不变。</p>
+<p>RB / F 轮换实时、慢放和单步。单步下，屏幕摇杆松开后保持位置，升降按钮点按锁定，再点取消。「回中」清除屏幕输入。选择时长按当前输入推进仿真，B / Z 推进 10 ms。空格只切换夹爪指令，需推进时间才会开合。使用实体手柄或键盘时，在推进时保持所需方向。</p>
 <p><b>白板画画</b>　夹爪已装笔。左摇杆或 WASD 移动，右摇杆或方向键微调。A / 空格切换落笔和抬笔，RB / F 换色，B / Z 撤销。也可以在白板上拖画，松开后机械臂会执行这一笔。切到「画板」可从正上方看画作。</p>
 <p>小猫和星星的描线目标为覆盖至少 90% 的轮廓，至少 80% 的落墨采样点在虚线 9 mm 内，完成后抬笔。自由画不限图案。切换模板保留画作，重置、换场景和重新开始演示会清空白板。</p>
 <p><b>方块搬运</b>　对准方块中心，降至 22 mm，夹紧后抬高到 100 mm 以上。移到对应色区，下降松开。俯视图上方为前。</p>
