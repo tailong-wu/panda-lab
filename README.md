@@ -4,6 +4,10 @@
 
 [下载 ZIP](https://github.com/tailong-wu/panda-lab/releases/latest/download/PandaLab.zip) · [启动](#启动) · [操作](#操作) · [Computer Use 提示词](COMPUTER_USE.md) · [控制接口](#控制接口)
 
+![机械臂用白板笔画小猫，右侧同步显示笔尖位置和三色笔迹。](docs/whiteboard.gif)
+
+*白板画画 · 左侧是机械臂的 MuJoCo 仿真回放，右侧按笔尖实际接触的位置同步绘制。小猫由 13 笔画成，约 33 秒的演示加速到 11 秒。*
+
 ![Panda Lab 双任务回放。左侧机械臂拉开炉门，夹出橙罐并放进绿圈。右侧机械臂依次把橙块、蓝块送到绿区、黄区。](docs/panda-lab.gif)
 
 *左为微波炉取物，右为方块搬运。动图由两段 MuJoCo 仿真轨迹加速回放生成。内置演示使用预设轨迹，抓取和放置由物理仿真计算。*
