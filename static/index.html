@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Panda Lab · 机械臂遥操作</title><link rel="stylesheet" href="/static/ui.css"></head>
+<body><header>
+<div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round"><path d="M4 31h14M8 30l-2-12 11-12a4 4 0 0 1 6 0l7 8-6 5-7-7-5 7 2 10"/><circle cx="9" cy="18" r="4" fill="#101316"/><path d="m26 19 1 5 4 2m-1-11 4 2v4"/></svg>Panda Lab</div>
+<nav><button data-scene="blocks" class="on"><i data-i="boxes"></i>方块搬运</button><button data-scene="oven"><i data-i="microwave"></i>微波炉取物</button></nav>
+<div class="topright"><span id="connection"><i data-i="gamepad-2"></i><span id="pad">手柄未连接</span></span><button id="help" title="操作指南" aria-label="操作指南"><i data-i="circle-help"></i></button></div>
+</header>
+<main>
+<div class="scene card" id="main">
+<div class="sceneTop"><div class="tabs"><button data-view="orbit" class="on"><i data-i="orbit"></i>全景</button><button data-view="top">俯视</button><button data-view="side">侧视</button></div>
+<div class="actions"><button id="demo"><i data-i="play"></i><span>自动演示</span></button><button id="reset" title="重置场景 (R)" aria-label="重置场景"><i data-i="rotate-ccw"></i></button></div></div>
+<div class="axis"><canvas id="axis" width="164" height="164"></canvas></div>
+<div id="mission"><div class="row"><strong id="task">搬运方块</strong><b id="progress">0 / 2</b></div><div id="targets"><span><em class="orange"></em>橙块<i data-i="arrow-right"></i><em class="green"></em>绿区</span><span><em class="blue"></em>蓝块<i data-i="arrow-right"></i><em class="yellow"></em>黄区</span></div><div id="doorhint" hidden>拉开炉门，取出橙罐并放稳</div><button id="assist" hidden><kbd>RB</kbd><span></span><small>F</small></button></div>
+<div id="notice">正在载入仿真…</div>
+</div>
+<aside>
+<section class="card wrist"><div class="bar"><h2><i data-i="scan"></i>腕部相机</h2><small class="live" id="live">连接中</small></div><div id="wrist"><div class="brackets"></div><div class="cross"></div></div></section>
+<section class="card info"><div class="bar"><h2><i data-i="activity"></i>机械臂状态</h2><small id="status">待机</small></div>
+<div class="metrics">
+<div>末端高度<div><b id="height">–</b> mm</div></div><div>夹爪开度<div><b id="width">–</b> mm</div></div>
+<div>俯仰角<div><b id="pitch">–</b> °</div></div><div>偏航角<div><b id="yaw">–</b> °</div></div>
+</div><div id="guide"></div></section>
+</aside>
+<section class="deck card">
+<div class="stickBox"><div class="stick" id="left"><div class="knob">L</div></div><div><h3>平面移动</h3><small>W A S D</small></div></div>
+<div class="stickBox"><div class="stick" id="right"><div class="knob">R</div></div><div><h3>俯仰 / 偏航</h3><small>↑ ← ↓ →</small></div></div>
+<div class="triggers"><button id="up"><kbd>RT</kbd>上升 <small>E</small></button><button id="down"><kbd>LT</kbd>下降 <small>Q</small></button></div>
+<div class="triggers"><button id="grip"><kbd>A</kbd><span>闭合夹爪</span><small>空格</small></button><button id="slow"><kbd>LB</kbd>精细控制<small>Shift</small></button></div>
+</section>
+</main>
+<dialog id="manual"><div class="bar"><h2>操作指南</h2><button id="close" aria-label="关闭"><i data-i="x"></i></button></div>
+<p>连接标准手柄后，点一下页面，再按任意手柄键。也可拖动屏幕上的双摇杆，或用键盘。手动输入会接管演示。</p>
+<table><tr><th>动作</th><th>手柄</th><th>键盘</th></tr><tr><td>平移</td><td>左摇杆</td><td>W A S D</td></tr><tr><td>抬腕 / 压腕，偏航</td><td>右摇杆</td><td>方向键</td></tr><tr><td>上升 / 下降</td><td>RT / LT</td><td>E / Q</td></tr><tr><td>夹紧或松开</td><td>A / ×</td><td>空格</td></tr><tr><td>按住减速</td><td>LB / L1</td><td>Shift</td></tr><tr><td>切换视角</td><td>X / □</td><td>V</td></tr><tr><td>重置任务</td><td>Start</td><td>R</td></tr></table>
+<p><b>方块搬运</b>　对准方块中心，降至 22 mm，夹紧后抬高到 100 mm 以上。移到对应色区，下降松开。俯视图上方为前。</p>
+<p><b>微波炉取物</b>　先抬腕至 90°，高度调到 120 mm，向右对准把手再向前靠近。夹紧后向后、再向左拉，或持续向右推右摇杆。开到 70° 后松开。夹住橙罐，提起并绕开门板，放到桌面绿色圆圈内。</p>
+<p><b>取物辅助</b>　按 RB / R1 或 F 对准把手，按 A 夹住。开门松手后再按 RB 绕过门板对准橙罐。按 A 夹紧，按 RB 取出，等机械臂停稳后按 A 放下。也可以直接点击左下角的辅助按钮。</p><p>全景可拖动旋转、滚轮缩放。手柄坐标固定，不随镜头旋转。演示会从初始位置开始。</p></dialog>
+<script src="/static/app.js" defer></script></body></html>

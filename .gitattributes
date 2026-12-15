@@ -1,0 +1,3 @@
+*.command text eol=lf
+*.stl binary
+*.bin binary

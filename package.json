@@ -1,0 +1,8 @@
+{
+  "name":"panda-lab",
+  "version":"1.0.0",
+  "private":true,
+  "type":"module",
+  "scripts":{"build":"esbuild src/main.js --bundle --minify --outfile=static/app.js"},
+  "devDependencies":{"esbuild":"0.28.2","three":"0.187.0"}
+}
