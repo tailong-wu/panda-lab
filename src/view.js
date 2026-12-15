@@ -1,3 +1,4 @@
+import {createBoard} from './ink.js'
 import * as T from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -10,7 +11,7 @@ function renderer(el,shadows){
 const main=renderer('main',true),wrist=renderer('wrist',false)
 const orbit=new OrbitControls(cam,main.domElement)
 orbit.enablePan=false;orbit.enableDamping=true;orbit.minDistance=.45;orbit.maxDistance=4;orbit.maxPolarAngle=1.53
-let oven=false,view='orbit',dirty=true,lastPose=''
+let board=false,oven=false,view='orbit',dirty=true,lastPose=''
 orbit.addEventListener('change',()=>dirty=true)
 export function changeView(id){
  dirty=true;view=id
@@ -18,6 +19,10 @@ export function changeView(id){
  const center=oven?new V(.375,.01,.234):new V(.33,0,.269)
  let pos=oven?new V(.70,-1.65,.94):new V(1.47,.88,.95)
  if(id==='top'){center.set(.385,0,0);pos=oven?new V(0,-.001,1.7):new V(.001,0,1.7)}
+ if(board){
+  center.set(.365,0,.195);pos=new V(1.18,.49,1.29)
+  if(id==='top'){center.set(.45,0,.018);pos=new V(.00001,0,.71)}
+ }
  if(id==='side')pos=oven?new V(1.68,0,.06):new V(0,1.68,.06)
  cam.position.copy(center).addScaledVector(pos,Math.max(id==="orbit"?1.045:.99,1.18/cam.aspect))
  orbit.target.copy(center);orbit.enabled=id==='orbit';orbit.update()
@@ -85,6 +90,7 @@ function blob(parent,x,y,size){
  o.castShadow=false;return o
 }
 blob(table,0,0,.34)
+const updateBoard=createBoard({group,mesh,box,cyl,mat,black,steel,cam,main,orbit})
 const blocks=group(),appliance=group(),door=group(appliance),shadows=[]
 const cubes=[0xff6413,0x1f65ff].map((color,i)=>{
  const x=.36+.2*i,y=.135
@@ -143,25 +149,35 @@ function axes(){
 function pose(obj,p){obj.position.set(...p.slice(0,3));obj.quaternion.set(p[4],p[5],p[6],p[3])}
 const tilt=new T.Quaternion().setFromAxisAngle(new V(1,0,0),Math.PI)
 export function render(s){
- if(oven!==(s.scene==='oven')){oven=!oven;changeView('orbit')}
+ if(oven!==(s.scene==='oven')||board!==!!s.board){
+  oven=s.scene==='oven';board=!!s.board;changeView('orbit')
+ }
  orbit.update()
  const stamp=s.bodies.flat().map(x=>Math.round(x*50000)).join()
- if(!dirty&&lastPose===stamp)return
+ if(!dirty&&lastPose===stamp&&!board)return
  dirty=false;lastPose=stamp
- blocks.visible=ring.visible=dot.visible=!oven;appliance.visible=oven
- robot.forEach((o,i)=>pose(o,s.bodies[i]))
+ blocks.visible=ring.visible=dot.visible=!oven&&!board;appliance.visible=oven
+ robot.forEach((o,i)=>{o.visible=!(board&&view==='top');pose(o,s.bodies[i])})
+ updateBoard(s,robot[8],view)
  if(oven){
   pose(door,s.bodies[11])
   pose(can,s.bodies[12])
   landing.position.set(...s.goal,0)
   shadow.position.set(...s.can.slice(0,2),.001)
   shadow.material.opacity=Math.max(0,1-(s.can[2]-.055)*13)
- }else cubes.forEach((o,i)=>{
+ }else if(!board)cubes.forEach((o,i)=>{
   pose(o,s.bodies[i+11]);shadows[i].position.set(o.position.x,o.position.y,.001);shadows[i].material.opacity=Math.max(0,1-(o.position.z-.022)*10)
  })
  ring.position.set(s.tcp[0],s.tcp[1],.0017);dot.position.copy(ring.position)
  const hand=robot[8]
  wcam.position.copy(hand.position).add(new V(0,0,.017).applyQuaternion(hand.quaternion))
  wcam.quaternion.copy(hand.quaternion).multiply(tilt).multiply(new T.Quaternion().setFromAxisAngle(new V(0,0,1),oven?-Math.PI/2:Math.PI/2))
- main.render(scene,cam);wrist.render(scene,wcam);axes()
+ if(board){
+  const [x,y,z]=s.tcp
+  wcam.position.set(x+.086,y,z+.039)
+  wcam.lookAt(x,y,z-.082)
+ }
+ main.render(scene,cam)
+ if(board)robot.forEach(o=>o.visible=true)
+ wrist.render(scene,wcam);axes()
 }

@@ -3,6 +3,7 @@ from pathlib import Path
 from math import sin,cos,radians,degrees
 import mujoco as mj
 import numpy as np
+from drawing import Board, BOARD_XML, PEN_XML, template, UP
 
 ROOT=Path(__file__).resolve().parent
 DT=.01
@@ -21,10 +22,13 @@ def orientation(oven,pitch,yaw):
     local=np.array([[0.,1,0],[c,0,s],[s,0,-c]])
     return rz(-yaw if oven else -90-yaw)@local
 
-def model(oven):
+def model(oven,drawing=False):
     xml=(ROOT/'model/panda.xml').read_text().replace('meshdir="assets"',f'meshdir="{ROOT}/model/assets"')
     scene='<geom name="desk" type="box" pos=".34 0 -.024" size=".51 .46 .024"/>'
-    if oven:
+    if drawing:
+        scene+=BOARD_XML
+        xml=xml.replace('<site name="tcp"',PEN_XML+'<site name="tcp"')
+    elif oven:
         scene+="""
         <geom type="box" pos=".5475 .36 .12" size=".1675 .01 .12"/>
         <geom type="box" pos=".5475 .26 .009" size=".1675 .1 .009"/>
@@ -55,19 +59,31 @@ def model(oven):
 
 class Lab:
     def __init__(self):
-        self.models=[model(False),model(True)]
+        self.models={"blocks":model(False),"oven":model(True),"board":model(False,True)}
+        # A shorter servo response keeps corners crisp on the board.
+        self.models["board"].actuator_biasprm[:7,2]*=.48
         self.reset(False)
-    def reset(self,oven=None,demo=False):
-        if oven is not None:self.oven=bool(oven)
-        self.m=m=self.models[self.oven]
+    def reset(self,oven=None,demo=False,mode=None):
+        if oven is not None:
+            self.scene=oven if isinstance(oven,str) else ('oven' if oven else 'blocks')
+        self.oven=self.scene=='oven'
+        if mode is None:mode=self.board.mode if getattr(self,'board',None) else 'cat'
+        self.board=Board(mode) if self.scene=='board' else None
+        self.m=m=self.models[self.scene]
         self.d=d=mj.MjData(m)
         self.ik=mj.MjData(m)
         self.jac=np.zeros((6,m.nv))
         self.target=np.array([.47,-.06,.175,0.,0.] if self.oven else [.46,0,.165,0.,0.])
         self.q=np.array([-.1,.03,-.03,-2.48,0,2.51,-.91] if self.oven else [0,.01,0,-2.53,0,2.53,.785])
+        if self.board:
+            self.target=np.array([.45,0,UP,0.,0.])
+            self.nib=m.geom('nib').id
+            self.surface=m.geom('board').id
+            if demo:
+                self.board.plot(self.board.lines or template('cat'),(0,0),demo=True)
         for _ in range(12):self.solve(self.target)
         d.qpos[:7]=d.ctrl[:7]=self.q
-        d.qpos[7:9]=d.ctrl[7:9]=.04
+        d.qpos[7:9]=d.ctrl[7:9]=.009 if self.board else .04
         mj.mj_forward(m,d)
         self.closed=False
         self.held=None
@@ -75,7 +91,7 @@ class Lab:
         self.limited=False
         self.axes=np.zeros(5)
         self.input_left=0
-        self.plan=self.make_plan() if demo else []
+        self.plan=self.make_plan() if demo and not self.board else []
         self.elapsed=0
         self.assisting=False
         self.done=[False,False]
@@ -182,10 +198,19 @@ class Lab:
         self.assisting=False
         self.axes=np.clip(axes,-1,1)
         self.input_left=round(ms/10)
+        if self.board:
+            self.board.cancel()
+            if grip is not None:self.board.down=not self.board.down if grip=='toggle' else grip=='close'
+            return
         if grip is not None:
             self.closed=not self.closed if grip=='toggle' else grip=='close'
             if not self.closed:self.arc=None
     def next_target(self):
+        if self.board:
+            if self.input_left>0:
+                self.input_left-=1
+                return self.board.target(self.target,self.axes)
+            return self.board.target(self.target,(0,0,0,0,0))
         if self.plan:
             end,n,self.closed=self.plan[0]
             if not self.elapsed:self.origin=self.target.copy()
@@ -211,6 +236,7 @@ class Lab:
         t=self.next_target()
         lo=[.31,-.23,.022,0,-82] if self.oven else [.24,-.31,.021,0,-85]
         hi=[.69,.302,.365,90,85] if self.oven else [.68,.31,.365,90,85]
+        if self.board:lo,hi=[.314,-.206,.097,0,0],[.586,.206,.135,0,0]
         bound=np.clip(t,lo,hi)
         self.limited=not np.allclose(t,bound,atol=1e-6)
         if not np.array_equal(self.target,bound):
@@ -220,6 +246,17 @@ class Lab:
             else:self.q=prev;self.limited=True
         d.ctrl[:7]=self.q
         d.ctrl[7:9]=0 if self.closed else .04
+        if self.board:d.ctrl[7:9]=.009
+        if self.board:
+            contact=None
+            for _ in range(5):
+                mj.mj_step(m,d)
+                if any(set(c.geom)=={self.nib,self.surface} and c.dist<=0 for c in d.contact):
+                    contact=d.geom_xpos[self.nib].copy()
+            self.board.record(contact if contact is not None else d.geom_xpos[self.nib],contact is not None)
+            info=self.board.status()
+            self.done=[info['coverage']>=90,info['accuracy']>=80 and not self.board.down and contact is None]
+            return
         mj.mj_step(m,d,nstep=5)
         contacts=[set(),set()]
         for c in d.contact:
@@ -249,7 +286,7 @@ class Lab:
             self.done[i]=self.stable[i]>=20
     def state(self):
         d=self.d
-        return dict(scene='oven' if self.oven else 'blocks',time=round(d.time,3),
+        return dict(scene=self.scene,board=self.board.status() if self.board else None,time=round(d.time,3),
             bodies=np.column_stack((d.xpos[1:],d.xquat[1:])).round(6).tolist(),
             tcp=d.site_xpos[0].round(5).tolist(),target=self.target.round(5).tolist(),
             width=round(1000*sum(d.qpos[7:9]),1),closed=self.closed,held=self.held,
@@ -257,5 +294,5 @@ class Lab:
             can=d.body('can').xpos.round(5).tolist() if self.oven else None,
             goal=CAN_GOAL.tolist() if self.oven else None,extracted=self.extracted,
             door=round(degrees(d.qpos[9]),1) if self.oven else None,
-            done=[bool(x) for x in self.done],demo=bool(self.plan),limit=self.limited,
+            done=[bool(x) for x in self.done],demo=bool(self.plan or (self.board and self.board.motion and self.board.running_demo)),limit=self.limited,
             joints=d.qpos[:7].round(6).tolist())

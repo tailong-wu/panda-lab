@@ -2,6 +2,7 @@
 import argparse,asyncio,contextlib,json,math
 from aiohttp import web
 from sim import Lab,ROOT,DT
+from drawing import COLORS, MODES
 
 def command(lab,msg):
     if not isinstance(msg,dict):raise ValueError('JSON object required')
@@ -16,11 +17,39 @@ def command(lab,msg):
         if grip not in (None,'toggle','close','open'):raise ValueError('invalid grip')
         lab.control(a,grip,ms)
     elif op in ('demo','reset'):
-        scene=msg.get('scene','oven' if lab.oven else 'blocks')
-        if scene not in ('oven','blocks'):raise ValueError('unknown scene')
-        lab.reset(scene=='oven',op=='demo')
+        scene=msg.get('scene',lab.scene)
+        mode=msg.get('mode')
+        if scene not in ('oven','blocks','board'):raise ValueError('unknown scene')
+        if mode is not None and mode not in MODES:raise ValueError('unknown template')
+        lab.reset(scene,op=='demo',mode)
+    elif op in ('ink','undo','clear','trace','plot'):
+        board=lab.board
+        if board is None:raise ValueError('select board first')
+        if op=='ink':
+            color=msg.get('color')
+            if type(color)!=int or not 0<=color<len(COLORS):raise ValueError('invalid color index')
+            if board.motion:lab.control([0]*5)
+            board.color=color
+        elif op=='plot':
+            path=msg.get('points')
+            if not isinstance(path,list) or not 1<=len(path)<=256:raise ValueError('expected 1..256 points')
+            for pt in path:
+                if not isinstance(pt,list) or len(pt)!=2 or any(type(x) not in (int,float) or not -r<=x<=r for x,r in zip(pt,[206,136])):
+                    raise ValueError('expected board coordinates in mm')
+            if sum(math.dist(a,b) for a,b in zip(path,path[1:]))>4000:raise ValueError('path too long')
+            if board.motion:raise ValueError('wait for the pen or stop first')
+            lab.input_left=0
+            board.plot([(board.color,path)],board.point)
+        elif op=='trace':
+            if msg.get('mode') not in MODES:raise ValueError('unknown template')
+            board.set_mode(msg['mode'])
+        else:
+            lab.input_left=0
+            board.undo(op=='clear')
+    elif op=='stop':
+        lab.control([0]*5)
+        if lab.board:lab.board.down=False
     elif op=='assist':lab.assist()
-    elif op=='stop':lab.control([0]*5)
     else:raise ValueError('unknown op')
 
 @web.middleware
@@ -30,20 +59,20 @@ async def local(request,handler):
     return await handler(request)
 
 def create():
-    app=web.Application(middlewares=[local],client_max_size=4096)
+    app=web.Application(middlewares=[local],client_max_size=16384)
     lab=Lab()
     lab.reset(True)
-    clients=set()
+    clients={}
     async def ws(req):
-        sock=web.WebSocketResponse(max_msg_size=4096,heartbeat=15)
+        sock=web.WebSocketResponse(max_msg_size=16384,heartbeat=15)
         await sock.prepare(req)
-        clients.add(sock)
+        clients[sock]=None
         try:
             async for msg in sock:
                 if msg.type==web.WSMsgType.TEXT:
                     try:command(lab,json.loads(msg.data))
                     except ValueError as e:await sock.send_json({'error':str(e)})
-        finally:clients.discard(sock)
+        finally:clients.pop(sock,None)
         return sock
     async def api(req):
         if req.method=='POST':
@@ -56,17 +85,30 @@ def create():
         due=now()
         frame=0
         while True:
-            if not clients and not lab.plan and not lab.input_left and max(abs(lab.d.qvel))<.0001 and frame>100 and not any(0<n<20 for n in lab.stable):
+            if not clients and not lab.board and not lab.plan and not lab.input_left and max(abs(lab.d.qvel))<.0001 and frame>100 and not any(0<n<20 for n in lab.stable):
                 await asyncio.sleep(.035)
                 due=now()
                 continue
             lab.tick()
             frame+=1
             if clients and frame%2==0:
-                packet=json.dumps(lab.state(),separators=(',',':'))
+                state=lab.state()
+                board=lab.board
+                cursor=(board,board.revision) if board else None
+                if board and board.delta:
+                    state['inkDelta']=board.delta
+                packet=json.dumps(state,separators=(',',':'))
+                if board:board.delta.clear()
                 for sock in list(clients):
-                    try:await sock.send_str(packet)
-                    except ConnectionError:clients.discard(sock)
+                    if sock not in clients:continue
+                    try:
+                        # A new connection, template, reset or undo needs a complete canvas.
+                        if board and clients[sock]!=cursor:
+                            await sock.send_json({**state,'ink':board.snapshot()})
+                        else:await sock.send_str(packet)
+                        if sock in clients:clients[sock]=cursor
+                    except ConnectionError:clients.pop(sock,None)
+            elif not clients and lab.board:lab.board.delta.clear()
             due=max(due+DT,now()-.04)
             await asyncio.sleep(max(0,due-now()))
     async def context(app):
@@ -74,11 +116,15 @@ def create():
         yield
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):await task
+    async def ink(req):
+        if not lab.board:raise web.HTTPNotFound()
+        return web.json_response(lab.board.snapshot(),headers={'Cache-Control':'no-store'})
     async def index(req):return web.FileResponse(ROOT/'static/index.html')
     app.cleanup_ctx.append(context)
     app.router.add_get('/',index)
     app.router.add_get('/ws',ws)
     app.router.add_get('/api/state',api)
+    app.router.add_get('/api/ink',ink)
     app.router.add_post('/api/pad',api)
     app.router.add_static('/static/',ROOT/'static')
     return app

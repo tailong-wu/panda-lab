@@ -1,3 +1,4 @@
+import {bindTools,boardUI,receiveInk} from './ink.js'
 import {load,render,changeView} from './view.js'
 import icons from './icons.json'
 const $=id=>document.getElementById(id)
@@ -8,11 +9,12 @@ function connect(){
  ws=new WebSocket('ws://'+location.host+'/ws')
  ws.onmessage=e=>{
   const s=JSON.parse(e.data);if(s.error)return
-  if(s.demo!==state?.demo||s.assisting!==state?.assisting){
-   $('demo').innerHTML=icons[s.demo?'square':'play']+'<span>'+(s.assisting?'停止辅助':s.demo?'停止演示':'自动演示')+'</span>'
+  receiveInk(s)
+  if(s.demo!==state?.demo||s.assisting!==state?.assisting||s.board?.plotting!==state?.board?.plotting){
+   $('demo').innerHTML=icons[s.demo||s.board?.plotting?'square':'play']+'<span>'+(s.assisting?'停止辅助':s.demo?'停止演示':s.board?.plotting?'停止走笔':'自动演示')+'</span>'
   }
   state=s
-  const stamp=JSON.stringify([s.scene,s.tcp,s.width,s.target,s.closed,s.held,s.demo,s.limit,s.door,s.done,s.can,s.assist,s.assisting,s.extracted,ready])
+  const stamp=JSON.stringify([s.scene,s.tcp,s.width,s.target,s.closed,s.held,s.demo,s.limit,s.door,s.done,s.can,s.assist,s.assisting,s.extracted,s.board,ready])
   if(lastUI!==stamp){lastUI=stamp;update()}
  }
  ws.onclose=()=>{lastUI='';state=null;$('live').textContent='离线';$('notice').hidden=false;$('notice').textContent='仿真断开，正在重连…';setTimeout(connect,1200)}
@@ -23,6 +25,14 @@ function update(){
  $('notice').hidden=ready&&!s.demo&&!s.limit&&!all
  $('notice').textContent=!ready?'正在载入仿真…':all?'任务完成':s.limit?'已到运动边界':s.assisting?'辅助中 · 操作即可接管':'演示中 · 操作即可接管'
  document.querySelectorAll('[data-scene]').forEach(b=>b.classList.toggle('on',b.dataset.scene===s.scene))
+ const drawing=!!s.board
+ document.body.classList.toggle('drawing',drawing)
+ $('drawingTools').hidden=!drawing;$('mission').hidden=drawing
+ document.querySelector('.metrics').hidden=drawing
+ $('infoTitle').textContent=drawing?'白板工具':'机械臂状态'
+ document.querySelector('[data-view="top"]').textContent=drawing?'画板':'俯视'
+ document.querySelector('#right + div h3').textContent=drawing?'精细移动':'俯仰 / 偏航'
+ if(drawing){boardUI(s);return}
  $('task').textContent=oven?(all?'橙罐已放稳':s.done[0]?'取出橙罐':'拉开炉门'):'搬运方块'
  $('progress').textContent=s.done.filter(Boolean).length+' / 2'
  $('doorhint').textContent=all?'已在绿色圆圈内放稳':s.done[0]?'夹出橙罐，放进桌面绿色圆圈':'炉门 '+Math.max(0,Math.round(s.door))+'° / 70°　打开后松开把手'
@@ -63,6 +73,8 @@ function update(){
  $('guide').textContent=hint
 }
 function act(action){
+ if(action==='assist'&&state?.board)send({op:'ink',color:(state.board.color+1)%5})
+ if(action==='undo'&&state?.board)send({op:'undo'})
  if(action==='assist'&&state?.assist)send({op:'assist'})
  if(action==='grip')send({axes,grip:'toggle'})
  if(action==='reset')send({op:'reset'})
@@ -71,7 +83,7 @@ function act(action){
 $('help').onclick=()=>{clear();manual=true;$('manual').showModal()}
 $('close').onclick=()=>$('manual').close()
 $('manual').onclose=()=>manual=false
-$('demo').onclick=()=>send({op:state?.demo?'stop':'demo'})
+$('demo').onclick=()=>send({op:state?.demo||state?.board?.plotting?'stop':'demo'})
 $('assist').onclick=()=>act('assist')
 $('reset').onclick=()=>act('reset');$('grip').onclick=()=>act('grip')
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>changeView(b.dataset.view))
@@ -86,7 +98,7 @@ function pointer(el,move,end){
  const r=$(id).getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=r.top+r.height/2-e.clientY,n=Math.max(Math.hypot(x,y),r.width*.38)
  sticks[i]=[x/n,y/n]
 },()=>sticks[i]=[0,0]))
-const mapping={Space:'grip',KeyF:'assist',KeyR:'reset',KeyV:'view'}
+const mapping={Space:'grip',KeyZ:'undo',KeyF:'assist',KeyR:'reset',KeyV:'view'}
 window.onkeydown=e=>{
  if(manual||e.metaKey||e.ctrlKey||e.altKey)return
  if(e.code.startsWith('Arrow')||e.code==='Space')e.preventDefault()
@@ -112,7 +124,7 @@ function input(time){
  const slow=holds.has('slow')||k('ShiftLeft')||k('ShiftRight')||btn(4)>.5
  const raw=[sticks[0][0]+axis(0)+k('KeyD')-k('KeyA'),sticks[0][1]-axis(1)+k('KeyW')-k('KeyS'),btn(7)-btn(6)+k('KeyE')-k('KeyQ')+Number(holds.has('up'))-Number(holds.has('down')),sticks[1][1]-axis(3)+k('ArrowUp')-k('ArrowDown'),sticks[1][0]+axis(2)+k('ArrowRight')-k('ArrowLeft')].map(clamp)
  axes=raw.map(v=>v*(slow?.22:1))
- for(let [i,what] of [[0,'grip'],[2,'view'],[5,'assist'],[9,'reset']]){
+ for(let [i,what] of [[0,'grip'],[1,'undo'],[2,'view'],[5,'assist'],[9,'reset']]){
   const on=btn(i)>.55;if(on&&!pressed[i])act(what);pressed[i]=on
  }
  const moving=raw.some(v=>v!==0),id=raw.toString()+slow
@@ -128,4 +140,4 @@ function input(time){
  }
 }
 function frame(time){input(time);if(ready&&state)render(state);requestAnimationFrame(frame)}
-connect();load().then(()=>ready=true);requestAnimationFrame(frame)
+bindTools(send);connect();load().then(()=>ready=true);requestAnimationFrame(frame)

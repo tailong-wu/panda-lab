@@ -24,3 +24,24 @@ h3{white-space:nowrap}
 #assist kbd{background:#192f2a;border:1px solid #447363;color:var(--mint)}
 #assist small{margin-left:auto}
 @media(max-width:590px){#mission:has(#assist:not([hidden])){transform:scale(.78)}}
+nav button{white-space:nowrap}
+#drawingTools{display:flex;flex-direction:column;justify-content:space-evenly;padding:4px 16px;flex:1;gap:4px}
+.modes,.swatches,.inks,.edits,.inkstats{display:flex;align-items:center}
+.modes{background:#101419;border-radius:9px;padding:3px;gap:3px}
+.modes button{flex:1;font-size:13px;color:#acb6c2;padding:7px 0}
+.modes .on{background:#343c45;color:white;border-radius:6px}
+.inks,.inkstats{justify-content:space-between}
+.swatches{gap:clamp(5px,.7vw,12px);margin-left:3px}
+.swatches button{padding:0;border:1px solid #ffffff52;background:var(--ink);border-radius:50%;width:clamp(19px,1.7vw,26px);aspect-ratio:1}
+.swatches .chosen{outline:2px solid white;outline-offset:2px}
+.edits button{padding:6px;color:#d5dbe2}
+.edits svg{width:16px;height:16px}
+.edits button:disabled{opacity:.35;cursor:default}
+.inkstats{font-size:12px;color:#c4cdd7;font-variant-numeric:tabular-nums}
+#pos{color:var(--muted)}
+.drawing #main>canvas{cursor:crosshair}
+.drawing .cross{opacity:.72}
+.drawing #notice{pointer-events:none;top:13%}
+@media(max-width:760px){nav button{font-size:12px;padding:8px 10px;gap:5px}nav svg{display:none}.brand{font-size:15px;gap:5px}}
+@media(max-width:490px){.brand{font-size:0;gap:0}.brand svg{display:block}nav button{padding:7px}.drawing #notice{font-size:11px;white-space:nowrap}}
+@media(max-width:380px){.edits button{padding:4px}#drawingTools{padding:4px 9px}}
